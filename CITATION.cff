@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+title: "Saptri"
+message: "If you use Saptri in your work, please cite it using this metadata (update author and repository fields before public release)."
+type: software
+version: "0.1.0"
+abstract: "A Rust-first, model-agnostic, Bring-Your-Own-Key (BYOK) autonomous research runtime with interactive terminal UI, encrypted credential vault, SQLite evidence store, and zero-key web search routing."
+keywords:
+  - rust
+  - ai-agents
+  - research-assistant
+  - byok
+  - model-context-protocol
+  - terminal-ui
+authors:
+  - name: "Saptri Maintainers"
+license: "Apache-2.0"
+repository-code: "https://github.com/KevalParmar75/saptri"

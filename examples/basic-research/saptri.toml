@@ -1,0 +1,13 @@
+name = "Basic Research Example"
+max_turns = 12
+max_tool_concurrency = 4
+max_tool_calls = 30
+request_timeout_secs = 120
+search_providers = ["duckduckgo", "mojeek", "wikipedia", "hn_algolia"]
+include_reference_fallbacks = false
+search_retry_limit = 2
+
+[tool_policies]
+web_search = "allow"
+fetch_webpage = "ask"
+write_research_note = "ask"

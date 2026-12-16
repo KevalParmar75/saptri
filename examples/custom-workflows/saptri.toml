@@ -1,0 +1,22 @@
+name = "Custom Research Workflow"
+max_turns = 20
+max_tool_concurrency = 4
+max_tool_calls = 50
+search_providers = ["searxng", "duckduckgo", "mojeek", "wikipedia", "hn_algolia"]
+# Optional local SearXNG JSON endpoint (or set SEARXNG_URL env var):
+# searxng_url = "http://127.0.0.1:8888"
+include_reference_fallbacks = true
+search_retry_limit = 3
+max_search_provider_retries = 2
+
+[tool_policies]
+web_search = "allow"
+fetch_webpage = "ask"
+write_research_note = "ask"
+
+# Example stdio MCP server (disabled by default until configured for your machine)
+[mcp_servers.docs_server]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+enabled = false
+default_policy = "ask"

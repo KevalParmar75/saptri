@@ -1,0 +1,15 @@
+name = "Provider Fallback & Budget Example"
+default_provider = "nvidia_nim"
+default_model = "nvidia/nemotron-3-ultra-550b-a55b"
+
+# Automatic fallback when primary provider hits exhausted RateLimited (HTTP 429)
+fallback_provider = "gemini"
+fallback_model = "gemini-2.5-flash"
+
+# Hard per-run safety limits
+max_turns = 16
+max_tool_calls = 40
+max_provider_concurrency = 2
+session_token_budget = 150000
+session_time_budget_secs = 300
+request_timeout_secs = 120
