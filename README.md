@@ -1,3 +1,5 @@
+![Saptri — Intelligence through evidence.](assets/saptri-banner.webp)
+
 # Saptri
 
 **Saptri** is a **Rust-first, model-agnostic, Bring-Your-Own-Key (BYOK) autonomous research runtime** with an interactive terminal UI (`saptri`), encrypted local credential storage, SQLite session/evidence persistence, zero-key web search routing, headless browser fallback, and MCP client extensibility.
