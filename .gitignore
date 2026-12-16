@@ -1,0 +1,22 @@
+# Rust build, release archives & local toolchain
+/target/
+/dist/
+/.toolchain/
+/.rustup/
+/.cargo/
+
+# Python virtual environments (optional dev worker)
+/.venv/
+**/__pycache__/
+*.pyc
+
+# Saptri local state, reports & secrets (never commit credentials)
+/.saptri/
+/reports/
+*.db
+*.db-shm
+*.db-wal
+*.vault
+.env
+.env.*
+!.env.example

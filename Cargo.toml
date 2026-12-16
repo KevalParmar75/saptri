@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/vault",
+    "crates/providers",
+    "crates/storage",
+    "crates/tools",
+    "crates/mcp",
+    "crates/runtime",
+    "crates/server",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/KevalParmar75/saptri"
+
+[workspace.dependencies]
+tokio = { version = "1.41", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+futures = "0.3"
+async-trait = "0.1"
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4.5", features = ["derive"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+aes-gcm = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+zeroize = { version = "1.8", features = ["derive"] }
+secrecy = { version = "0.10", features = ["serde"] }
+rustyline = "15.0"
+crossterm = "0.28"
+ratatui = "0.29"
+tui-textarea = "0.7"
+unicode-width = "0.2"
+url = "2.5"
+directories = "5.0"
+tempfile = "3.14"
+
+axum = "0.7"
+tower-http = { version = "0.6", features = ["cors"] }
+saptri-core = { path = "crates/core" }
+saptri-vault = { path = "crates/vault" }
+saptri-providers = { path = "crates/providers" }
+saptri-storage = { path = "crates/storage" }
+saptri-tools = { path = "crates/tools" }
+saptri-mcp = { path = "crates/mcp" }
+saptri-runtime = { path = "crates/runtime" }
+saptri-server = { path = "crates/server" }
