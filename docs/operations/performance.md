@@ -4,7 +4,8 @@ This document describes only the resource controls and bottlenecks directly obse
 
 ## Concurrency & Network Controls Implemented
 
-- **Bounded Provider Concurrency**: `RateLimitTracker` maintains a per-provider `tokio::sync::Semaphore` initialized to `max_provider_concurrency` (default `2`).
+- **Bounded Provider Concurrency & RPM Pacing**: `RateLimitTracker` maintains a per-provider `tokio::sync::Semaphore` initialized to `max_provider_concurrency` (default `2`) **and** paces outbound requests via `wait_for_slot` using `provider_rpm_limit` (default `30` RPM → 1 slot every `2.0s`, stretching to `>= 3.0s` when `remaining_requests <= 3`). This keeps Lead + concurrent subagents safely under typical 30–35 RPM free-tier limits.
+- **Bounded Subagent Caps**: `spawn_subagent` defaults to `max_subagents = 3`, `subagent_max_turns = 5`, and `subagent_max_tool_calls = 10`, with a shared `seen_search_queries` guard so sibling subagents don't duplicate searches.
 - **Bounded Tool Concurrency**: `AgentRuntime::run_turn` executes approved tool calls through `futures::stream::iter(...).buffered(max_concurrency)` gated by a `Semaphore` of size `max_tool_concurrency` (default `4`).
 - **HTTP Connection Pooling & Timeouts**:
   - `ModelGateway` builds a shared `reqwest::Client` (`pool_max_idle_per_host = 8`, `connect_timeout = 20s`, request timeout `request_timeout_secs`, default `120s`).

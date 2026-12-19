@@ -23,19 +23,24 @@ sequenceDiagram
     loop turn in 1..=max_turns
         RT->>RT: Check cancel, time budget, token budget
         RT->>DB: load_messages() -> compact_messages_for_context_with_budget()
-        RT->>GW: stream_complete(req, provider, model)
+        RT->>RT: build_system_prompt_with_tools() (+ current_time_context)
+        RT->>GW: stream_complete(req) [wait_for_slot RPM pacing]
         GW-->>CLI: StreamEvent::TextDelta / ReasoningDelta / ToolCallStart
         GW-->>RT: CompletionResponse (blocks + usage + provider_metadata)
         RT->>DB: record_usage() & append_message(Assistant) & save_checkpoint("post_model")
         alt tool_calls is empty
             RT-->>CLI: RuntimeEvent::Completed
         else tool_calls present
-            RT->>RT: Check max_tool_calls, duplicate web_search, search_retry_limit
+            RT->>RT: Check max_tool_calls, max_subagents, duplicate web_search, search_retry_limit
             RT->>CLI: Request approval if policy == Ask
             User-->>CLI: y (once) / a (session) / n (deny)
             par Bounded by Semaphore(max_tool_concurrency)
-                RT->>Tool: execute_observed(ctx, args)
-                Tool-->>RT: ObservedToolOutput (status, duration, result_count, wrapped text)
+                alt tool == spawn_subagent
+                    RT->>RT: run_subagent() [isolated history, shared SQLite + seen queries]
+                else built-in or MCP tool
+                    RT->>Tool: execute_observed(ctx, args)
+                    Tool-->>RT: ObservedToolOutput (status, duration, result_count, wrapped text)
+                end
                 RT->>DB: record_tool_execution()
             end
             RT->>RT: Update search retry & duplicate streaks

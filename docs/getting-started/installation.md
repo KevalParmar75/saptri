@@ -51,6 +51,16 @@ curl -fsSL https://raw.githubusercontent.com/KevalParmar75/saptri/main/install.s
 
 This installs `saptri` and `obscura/` into `~/.local/bin` (override with `--install-dir <dir>` or `SAPTRI_INSTALL_DIR`), appends `~/.local/bin` to `~/.zshrc` / `~/.bashrc` / `~/.profile` if missing, verifies `SHA256SUMS` for release tarballs, and runs `saptri doctor`.
 
+## Optional: PDF / DOCX / Chart Report Worker
+
+Core Saptri (chat, search, subagents, and Markdown reports) works with **zero Python**. To enable formatted **PDF**, **DOCX**, and `matplotlib` chart/diagram generation via `generate_report`, install the optional report worker dependencies into the repo `.venv`:
+
+```sh
+pip install -r workers/report/requirements.txt
+```
+
+For PDF rendering, `workers/report/worker.py` automatically falls back to system **Microsoft Edge** or **Google Chrome** if Playwright's bundled Chromium isn't installed. If neither is available, run `playwright install chromium`.
+
 ## Verify Installation
 
 Run from any directory:

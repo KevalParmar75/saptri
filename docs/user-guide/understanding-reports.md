@@ -1,10 +1,11 @@
 # Understanding Reports & Citations
 
-Saptri provides three ways to inspect evidence and generate outputs:
+Saptri provides four ways to inspect evidence and generate outputs:
 
 - `/sources` — Lists collected URLs (`SourceRecord`) and findings (`FindingRecord`).
 - `/verify` — Audits findings against saved session citations (`VerificationReport`).
 - `/report [filename.md]` / `/export` — Writes structured Markdown reports into `<workspace>/reports/`.
+- **`generate_report` tool** — Generates publication-grade **PDF**, **DOCX**, and/or **Markdown (`.md`)** reports with styled tables, callouts, running headers/footers, page numbers, citations, and high-DPI `matplotlib` charts/diagrams (`bar`, `grouped_bar`, `horizontal_bar`, `line`, `pie`, `scatter`, `diagram`). Uses the optional `workers/report/` Python sidecar (PDF renders via Playwright Chromium with automatic fallback to system Edge/Chrome). Auto-fills today's date, unescapes HTML entities in source titles, and auto-attaches verified session sources when no inline `Tag` + `URL` sources table is present.
 
 ## Claim Taxonomy (`claim_type`)
 

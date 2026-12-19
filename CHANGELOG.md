@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Date/time/year prompt context (`current_time_context`)**: Injects local date, time, timezone offset, weekday/month, and current year into both `build_system_prompt_with_tools` and `generate_plan` so all connected models default to the current year for time-sensitive searches.
+- **Per-provider RPM pacer (`RateLimitTracker::wait_for_slot`)**: Spaces outbound LLM requests in `ModelGateway::stream_complete` using `provider_rpm_limit` (default `30` RPM), respects `remaining_requests` headers and active 429 cooldowns, and aborts cleanly on cancellation.
+- **Lead-decided subagents (`spawn_subagent`)**: Main model can delegate independent research angles to isolated subagents (`AgentRuntime::run_subagent`) with ephemeral message history, shared SQLite evidence store, shared `seen_search_queries` guard, no recursive nesting, and configurable caps (`max_subagents = 3`, `subagent_max_turns = 5`, `subagent_max_tool_calls = 10`).
+- **Multi-format report generation (`generate_report` + `workers/report/`)**: Produces formatted **PDF** (Playwright Chromium HTML+CSS with automatic system Edge/Chrome fallback), **DOCX** (`python-docx`), and **Markdown** (`.md`) reports with styled tables, callouts, running headers/footers, page numbers, citations, and high-DPI `matplotlib` charts/diagrams (`bar`, `grouped_bar`, `horizontal_bar`, `line`, `pie`, `scatter`, `diagram`). Auto-fills today's date, auto-attaches verified session sources (skipping duplicates), unescapes HTML entities in source titles, and strips API keys from the worker environment.
+- **Pane-scoped click-and-drag text selection & copy**: Restored `EnableMouseCapture` (keeping clicks and scroll wheel) while adding live reversed-cell drag highlighting clamped strictly to the starting pane (`conversation`, `activity`, or `plan`) and automatic clipboard copy on mouse release.
+
 ### Changed
 - Fixed duplicate `New session` tabs in the welcome screen by pruning empty placeholder sessions (`SqliteStore::prune_empty_sessions`) and reusing an active empty session on `F7` / `Ctrl+N` / `/new`.
 - Added universal non-conflicting F-key and `Alt` keyboard shortcut aliases (`F3`/`Alt+P`, `F4`/`Alt+M`, `F6`/`Alt+T`, `F7`/`Alt+N`, `F8`, `F9`) and Windows Terminal Win32 Input Mode (`?9001h`) alongside Unix keyboard enhancement flags.

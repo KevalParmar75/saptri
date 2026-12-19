@@ -9,10 +9,17 @@ Before each model call, `run_turn` checks in order:
 2. **Time Budget** (`session_time_budget_secs`, optional): If elapsed wall-clock seconds >= limit -> updates session status to `Paused` and returns `ResearchError::BudgetExceeded`.
 3. **Token Budget** (`session_token_budget`, optional): Queries `SqliteStore::session_token_totals(session_id)`; if `total_tokens >= budget` -> updates status to `Paused` and returns `ResearchError::BudgetExceeded`.
 
-## Rate-Limit Recovery & Model Fallback
+## Rate-Limit Recovery, RPM Pacing & Model Fallback
 
-- Inside `ModelGateway` (`crates/providers/src/adapters/mod.rs`), `send_with_retry` enforces per-provider concurrency (`RateLimitTracker::semaphore_for`, default `max_provider_concurrency = 2`), honors shared provider cooldowns, parses `Retry-After` / `x-ratelimit-reset-*` / `anthropic-ratelimit-*` headers, and retries retryable errors up to `RetryPolicy::max_retries` (`4`) with jittered exponential backoff (`0.8s` initial, `30s` cap).
+- Inside `ModelGateway` (`crates/providers/src/gateway.rs`, `crates/providers/src/adapters/mod.rs`), `stream_complete` calls `RateLimitTracker::wait_for_slot` to pace outbound requests per provider using `provider_rpm_limit` (default `30` RPM → 1 slot every `2.0s`), slowing down further when `remaining_requests <= 3` and aborting cleanly on cancellation.
+- `send_with_retry` enforces per-provider concurrency (`RateLimitTracker::semaphore_for`, default `max_provider_concurrency = 2`), honors shared provider cooldowns, parses `Retry-After` / `x-ratelimit-reset-*` / `anthropic-ratelimit-*` headers, and retries retryable errors up to `RetryPolicy::max_retries` (`4`) with jittered exponential backoff (`0.8s` initial, `30s` cap).
 - If `execute_model_turn` still fails with `ResearchError::RateLimited` and **both** `fallback_provider` and `fallback_model` are configured in `saptri.toml`, `run_turn` updates the session's active model in SQLite and retries that turn once on the fallback model.
+
+## Date/Time Context & Lead-Decided Subagents (`spawn_subagent`)
+
+- `current_time_context()` injects the local date, time, timezone offset, weekday/month, and current year into both `build_system_prompt_with_tools` and `generate_plan` so all connected models default to the current year for time-sensitive searches.
+- When `max_subagents > 0` and the active model supports tool calling, the Lead model receives `spawn_subagent` (`role`, `task`, optional `context`). Simple questions are answered directly; independent multi-angle research can be delegated up to `max_subagents` (default `3`) per `run_turn`.
+- Each subagent (`AgentRuntime::run_subagent`) runs with an **isolated ephemeral message history** (does not pollute parent chat history), tight caps (`subagent_max_turns = 5`, `subagent_max_tool_calls = 10`), **no recursive nesting** (`spawn_subagent` is excluded from subagent tools), the **same SQLite `session_id`** for saving verified sources/findings, and a **shared `Arc<Mutex<Vec<String>>>` `seen_search_queries` guard** so parent and sibling subagents never repeat duplicate queries. Token usage and tool executions are recorded against the parent session.
 
 ## Sequential Approval + Bounded Parallel Tool Execution
 

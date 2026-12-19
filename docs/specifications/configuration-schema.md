@@ -17,6 +17,10 @@ Complete configuration reference verified directly against `ProjectConfig` ([cra
 | `search_providers` | `array<string>` | No | `["duckduckgo", "mojeek", "wikipedia", "hn_algolia"]` | Subset/order of `duckduckgo`, `mojeek`, `searxng`, `wikipedia`, `hn_algolia` | No keys required |
 | `searxng_url` | `string \| null` | No | `None` | Base URL (e.g. `"http://127.0.0.1:8888"`) | Use trusted SearXNG instances only |
 | `max_provider_concurrency` | `usize` | No | `2` | Integer `>= 1` | Prevents rate-limit spikes |
+| `provider_rpm_limit` | `u32 \| null` | No | `Some(30)` | Requests/min per provider (`None` or `0` disables) | Paces outbound LLM calls (`RateLimitTracker::wait_for_slot`) |
+| `max_subagents` | `usize` | No | `3` | Integer `>= 0` (`0` disables `spawn_subagent`) | Hard cap on subagents spawned per `run_turn` |
+| `subagent_max_turns` | `usize` | No | `5` | Integer `>= 1` | Max LLM turns per subagent |
+| `subagent_max_tool_calls` | `usize` | No | `10` | Integer `>= 1` | Max tool calls per subagent |
 | `session_token_budget` | `u64 \| null` | No | `None` | Total token limit per run | Hard stop (`BudgetExceeded`) |
 | `fallback_provider` | `string \| null` | No | `None` | Provider ID for `RateLimited` fallback | Both provider & model must be set |
 | `fallback_model` | `string \| null` | No | `None` | Model ID on `fallback_provider` | — |
