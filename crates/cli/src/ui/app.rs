@@ -970,6 +970,9 @@ impl UiState {
             UiEvent::SourcesCountUpdated(n) => {
                 self.source_count = n;
             }
+            UiEvent::StatusNotice(msg) => {
+                self.status_notice = Some((msg, false));
+            }
             UiEvent::Warning(w) => {
                 self.push_system(format!("⚠ {w}"), false);
             }

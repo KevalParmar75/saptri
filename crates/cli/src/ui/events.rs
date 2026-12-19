@@ -37,6 +37,7 @@ pub enum UiEvent {
     },
     UsageUpdated(UsageRecord),
     SourcesCountUpdated(usize),
+    StatusNotice(String),
     Warning(String),
     ResearchCompleted {
         turns: usize,

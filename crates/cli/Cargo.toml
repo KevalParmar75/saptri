@@ -36,6 +36,7 @@ chrono.workspace = true
 uuid.workspace = true
 secrecy.workspace = true
 directories.workspace = true
+reqwest.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.5"

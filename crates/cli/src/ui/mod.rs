@@ -150,6 +150,24 @@ pub async fn run_tui(mut app: AppState) -> Result<()> {
     let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiEvent>();
     let (term_tx, mut term_rx) = mpsc::unbounded_channel::<Event>();
 
+    // Non-blocking, 24h-cached check for newer GitHub releases
+    {
+        let tx = ui_tx.clone();
+        let cfg_dir = crate::config_base_dir();
+        tokio::spawn(async move {
+            if let Some(latest) = check_for_update(&cfg_dir).await {
+                let cmd = if cfg!(windows) {
+                    "git pull && install.ps1 -FromLocal"
+                } else {
+                    "git pull && sh ./install.sh --from-local"
+                };
+                let _ = tx.send(UiEvent::StatusNotice(format!(
+                    "Update available: v{latest} ({cmd})"
+                )));
+            }
+        });
+    }
+
     // Dedicated cross-platform reader thread (Windows PowerShell, Windows Terminal, Linux, macOS)
     std::thread::spawn(move || loop {
         match event::poll(Duration::from_millis(50)) {
@@ -336,6 +354,77 @@ fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {
         && col < r.right()
         && row >= r.y
         && row < r.bottom()
+}
+
+fn parse_version_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_version(current: &str, latest: &str) -> bool {
+    match (parse_version_tuple(current), parse_version_tuple(latest)) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    }
+}
+
+async fn check_for_update(cfg_dir: &std::path::Path) -> Option<String> {
+    let cache_path = cfg_dir.join("update_check.json");
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let day_secs = 24 * 60 * 60;
+    let current = env!("CARGO_PKG_VERSION");
+
+    if let Ok(raw) = std::fs::read_to_string(&cache_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let checked_at = val.get("checked_at").and_then(|v| v.as_u64()).unwrap_or(0);
+            if now_secs.saturating_sub(checked_at) < day_secs {
+                let latest = val.get("latest_version").and_then(|v| v.as_str())?;
+                return is_newer_version(current, latest)
+                    .then(|| latest.trim_start_matches('v').to_string());
+            }
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .user_agent("Saptri-UpdateCheck")
+        .build()
+        .ok()?;
+    let resp = client
+        .get("https://api.github.com/repos/KevalParmar75/saptri/releases/latest")
+        .send()
+        .await
+        .ok()?;
+
+    let latest_opt = if resp.status().is_success() {
+        resp.json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("tag_name").and_then(|t| t.as_str()).map(str::to_string))
+    } else {
+        None
+    };
+
+    let _ = std::fs::create_dir_all(cfg_dir);
+    let _ = std::fs::write(
+        &cache_path,
+        serde_json::json!({
+            "checked_at": now_secs,
+            "latest_version": latest_opt,
+        })
+        .to_string(),
+    );
+
+    let latest = latest_opt?;
+    is_newer_version(current, &latest).then(|| latest.trim_start_matches('v').to_string())
 }
 
 fn normalize_selection(a: (u16, u16), b: (u16, u16)) -> ((u16, u16), (u16, u16)) {
@@ -2969,5 +3058,15 @@ Unicode check: 日本語 🚀";
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn update_version_comparison_works() {
+        assert!(is_newer_version("0.1.0", "v0.1.1"));
+        assert!(is_newer_version("0.1.0", "0.2.0"));
+        assert!(is_newer_version("0.1.9", "1.0.0"));
+        assert!(!is_newer_version("0.1.0", "v0.1.0"));
+        assert!(!is_newer_version("0.2.0", "v0.1.9"));
+        assert!(!is_newer_version("0.1.0", "not-a-version"));
     }
 }
