@@ -391,7 +391,7 @@ async fn main() -> Result<()> {
         let _ = std::fs::copy(&legacy_db, &saptri_db);
     }
     let store = SqliteStore::open(saptri_db)?;
-    let gateway = ModelGateway::with_concurrency(
+    let gateway = ModelGateway::with_limits(
         RetryPolicy {
             request_timeout: std::time::Duration::from_secs(
                 workspace.config.request_timeout_secs.max(10),
@@ -399,6 +399,7 @@ async fn main() -> Result<()> {
             ..RetryPolicy::default()
         },
         workspace.config.max_provider_concurrency,
+        workspace.config.provider_rpm_limit,
     );
 
     let worker_cfg = WorkerConfig::discover(

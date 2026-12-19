@@ -442,6 +442,10 @@ pub struct UiState {
     // Animation tick for running indicators
     pub tick_count: u64,
     pub should_quit: bool,
+
+    // Click-and-drag text selection
+    pub selection: Option<((u16, u16), (u16, u16))>,
+    pub last_screen: Vec<String>,
 }
 
 impl UiState {
@@ -501,6 +505,8 @@ impl UiState {
             approval_queue: Vec::new(),
             tick_count: 0,
             should_quit: false,
+            selection: None,
+            last_screen: Vec::new(),
         }
     }
 

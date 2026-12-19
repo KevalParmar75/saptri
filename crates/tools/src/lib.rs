@@ -238,6 +238,7 @@ impl ToolRegistry {
         reg.register(Arc::new(ListWorkspaceFilesTool));
         reg.register(Arc::new(ReadWorkspaceFileTool));
         reg.register(Arc::new(WriteResearchNoteTool));
+        reg.register(Arc::new(GenerateReportTool));
         reg.register(Arc::new(RecordSourceTool));
         reg.register(Arc::new(RecordFindingTool));
         reg.register(Arc::new(UpdatePlanStepTool));
@@ -1412,6 +1413,314 @@ impl Tool for WriteResearchNoteTool {
             content: format!("Saved report to reports/{clean_name} ({} bytes)", content.len()),
             is_error: false,
         })
+    }
+}
+
+fn discover_report_worker(workspace_root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut roots = vec![workspace_root.to_path_buf()];
+    if let Ok(cwd) = std::env::current_dir() {
+        if !roots.contains(&cwd) {
+            roots.push(cwd);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for ancestor in dir.ancestors().take(4) {
+                let p = ancestor.to_path_buf();
+                if !roots.contains(&p) {
+                    roots.push(p);
+                }
+            }
+        }
+    }
+    for root in roots {
+        let worker_py = root.join("workers").join("report").join("worker.py");
+        if !worker_py.exists() {
+            continue;
+        }
+        let venv_py_win = root.join(".venv").join("Scripts").join("python.exe");
+        let venv_py_unix = root.join(".venv").join("bin").join("python");
+        let py = if venv_py_win.exists() {
+            venv_py_win
+        } else if venv_py_unix.exists() {
+            venv_py_unix
+        } else {
+            PathBuf::from("python")
+        };
+        return Some((py, worker_py));
+    }
+    None
+}
+
+struct GenerateReportTool;
+
+#[async_trait]
+impl Tool for GenerateReportTool {
+    fn name(&self) -> &str {
+        "generate_report"
+    }
+    fn description(&self) -> &str {
+        "Generate a polished, publication-ready research report in PDF, DOCX, and/or Markdown (.md) inside reports/, with styled tables, callout boxes, aligned typography, running headers/footers, page numbers, citations, and matplotlib charts/diagrams (bar, grouped_bar, horizontal_bar, line, pie, scatter, diagram). Always include `heading` blocks (level 2/3) to structure every section, include a `figure` chart or diagram when comparing numbers or workflows, and do NOT put a duplicate Sources table inside `sections` (pass matching `sources` or let Saptri auto-attach the single Sources appendix)."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "filename": {
+                    "type": "string",
+                    "description": "Base file name under reports/ (extension optional, e.g. 'cloud-pricing-2026')"
+                },
+                "formats": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["pdf", "docx", "md"] },
+                    "description": "Output formats to produce (e.g. ['pdf', 'docx', 'md']). Defaults to ['pdf']."
+                },
+                "title": { "type": "string", "description": "Report title" },
+                "subtitle": { "type": "string", "description": "Optional subtitle" },
+                "author": { "type": "string", "description": "Optional author label (defaults to 'Saptri Research')" },
+                "date": { "type": "string", "description": "Optional date string (defaults to today YYYY-MM-DD)" },
+                "executive_summary": { "type": "string", "description": "Optional concise executive summary callout at the top" },
+                "sections": {
+                    "type": "array",
+                    "description": "Ordered report content blocks",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["heading", "paragraph", "bullets", "numbered_list", "table", "callout", "quote", "figure", "chart", "page_break"]
+                            },
+                            "level": { "type": "integer", "minimum": 1, "maximum": 3 },
+                            "text": { "type": "string" },
+                            "items": { "type": "array", "items": { "type": "string" } },
+                            "caption": { "type": "string" },
+                            "headers": { "type": "array", "items": { "type": "string" } },
+                            "rows": { "type": "array", "items": { "type": "array" } },
+                            "alignments": { "type": "array", "items": { "type": "string", "enum": ["left", "center", "right"] } },
+                            "kind": { "type": "string", "enum": ["info", "warning", "takeaway"] },
+                            "title": { "type": "string" },
+                            "body": { "type": "string" },
+                            "attribution": { "type": "string" },
+                            "chart_type": { "type": "string", "enum": ["bar", "grouped_bar", "horizontal_bar", "line", "pie", "scatter", "diagram"] },
+                            "unit": { "type": "string" },
+                            "labels": { "type": "array", "items": { "type": "string" } },
+                            "series": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": { "type": "string" },
+                                        "values": { "type": "array" }
+                                    }
+                                }
+                            },
+                            "steps": { "type": "array", "items": { "type": "string" } },
+                            "nodes": { "type": "array", "items": { "type": "object" } },
+                            "edges": { "type": "array", "items": { "type": "object" } }
+                        },
+                        "required": ["type"]
+                    }
+                },
+                "sources": {
+                    "type": "array",
+                    "description": "Optional source list; if omitted, Saptri auto-includes verified sources from the active session.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "title": { "type": "string" },
+                            "url": { "type": "string" }
+                        }
+                    }
+                }
+            },
+            "required": ["title", "sections"]
+        })
+    }
+    fn default_policy(&self) -> ToolApprovalPolicy {
+        ToolApprovalPolicy::Ask
+    }
+    fn is_sensitive(&self) -> bool {
+        true
+    }
+    async fn execute(&self, ctx: &ToolContext, mut input: Value) -> Result<ToolOutput> {
+        let Some((python_bin, worker_py)) = discover_report_worker(&ctx.workspace_root) else {
+            return Ok(ToolOutput {
+                content: "Report worker not found (expected workers/report/worker.py). Install Python dependencies with `pip install -r workers/report/requirements.txt` and `playwright install chromium` for PDF/DOCX/figure generation, or use `write_research_note` for plain Markdown.".to_string(),
+                is_error: true,
+            });
+        };
+
+        let reports_dir = ctx.workspace_root.join("reports");
+        tokio::fs::create_dir_all(&reports_dir).await?;
+
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert(
+                "output_dir".to_string(),
+                json!(reports_dir.to_string_lossy().into_owned()),
+            );
+            if !obj.contains_key("date")
+                || obj
+                    .get("date")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                obj.insert(
+                    "date".to_string(),
+                    json!(chrono::Local::now().format("%Y-%m-%d").to_string()),
+                );
+            }
+            let has_sources = obj
+                .get("sources")
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            let has_inline_sources_table = obj
+                .get("sections")
+                .and_then(|v| v.as_array())
+                .map(|secs| {
+                    secs.iter().any(|b| {
+                        b.get("type").and_then(|t| t.as_str()) == Some("table")
+                            && b.get("headers")
+                                .and_then(|h| h.as_array())
+                                .map(|hdrs| {
+                                    let joined: String = hdrs
+                                        .iter()
+                                        .filter_map(|x| x.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                        .to_ascii_lowercase();
+                                    joined.contains("tag") && joined.contains("url")
+                                })
+                                .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if !has_sources && !has_inline_sources_table {
+                if let Ok(session_sources) = ctx.store.list_sources(&ctx.session_id) {
+                    if !session_sources.is_empty() {
+                        let mapped: Vec<Value> = session_sources
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| {
+                                json!({
+                                    "id": format!("S{}", i + 1),
+                                    "title": s.title,
+                                    "url": s.url,
+                                })
+                            })
+                            .collect();
+                        obj.insert("sources".to_string(), json!(mapped));
+                    }
+                }
+            }
+        }
+
+        let payload = serde_json::to_vec(&input).map_err(|e| ResearchError::Tool {
+            tool: self.name().to_string(),
+            message: format!("failed to serialize report spec: {e}"),
+        })?;
+
+        let mut cmd = tokio::process::Command::new(&python_bin);
+        cmd.arg(&worker_py)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        for key in [
+            "SAPTRI_MASTER_KEY",
+            "RESEARCHOS_MASTER_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "XAI_API_KEY",
+            "NVIDIA_API_KEY",
+            "CUSTOM_API_KEY",
+        ] {
+            cmd.env_remove(key);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| ResearchError::Tool {
+            tool: self.name().to_string(),
+            message: format!("failed to launch report worker ({}): {e}", python_bin.display()),
+        })?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            let _ = stdin.write_all(&payload).await;
+            let _ = stdin.shutdown().await;
+        }
+
+        let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output())
+            .await
+            .map_err(|_| ResearchError::Tool {
+                tool: self.name().to_string(),
+                message: "report worker timed out after 120s".to_string(),
+            })?
+            .map_err(|e| ResearchError::Tool {
+                tool: self.name().to_string(),
+                message: format!("report worker failed: {e}"),
+            })?;
+
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|_| {
+            json!({
+                "ok": false,
+                "error": if !stderr.is_empty() { stderr.clone() } else { stdout.clone() }
+            })
+        });
+
+        let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ok {
+            let mut lines = vec!["Generated report files:".to_string()];
+            if let Some(files) = parsed.get("files").and_then(|v| v.as_array()) {
+                for f in files {
+                    let fmt = f.get("format").and_then(|v| v.as_str()).unwrap_or("?");
+                    let path = f.get("path").and_then(|v| v.as_str()).unwrap_or("?");
+                    let bytes = f.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+                    lines.push(format!("- [{fmt}] {path} ({bytes} bytes)"));
+                }
+            }
+            if let Some(figs) = parsed.get("figures").and_then(|v| v.as_array()) {
+                if !figs.is_empty() {
+                    lines.push(format!("Saved {} chart figure(s) under reports/figures/.", figs.len()));
+                }
+            }
+            Ok(ToolOutput {
+                content: lines.join("\n"),
+                is_error: false,
+            })
+        } else {
+            let err_msg = parsed
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    parsed
+                        .get("errors")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str())
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        })
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| "unknown report worker error".to_string());
+            Ok(ToolOutput {
+                content: format!("Report generation failed: {err_msg}"),
+                is_error: true,
+            })
+        }
     }
 }
 

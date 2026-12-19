@@ -6,7 +6,7 @@ pub mod markdown;
 pub mod renderer;
 pub mod theme;
 
-use crate::connect::read_clipboard_text_opt;
+use crate::connect::{read_clipboard_text_opt, write_clipboard_text_opt};
 use crate::ui::app::{
     clean_session_title, format_context_tokens, format_tool_finished_summary, ActiveDialog,
     ChatEntry, ConnectStep, FocusPane, ResearchMode, SessionTab, UiState, SLASH_COMMANDS,
@@ -169,7 +169,48 @@ pub async fn run_tui(mut app: AppState) -> Result<()> {
     let mut active_cancel: Option<CancellationToken> = None;
 
     loop {
-        terminal.draw(|f| renderer::draw(f, &mut ui))?;
+        terminal.draw(|f| {
+            renderer::draw(f, &mut ui);
+            let area = f.area();
+            let buf = f.buffer_mut();
+            let mut rows = Vec::with_capacity(area.height as usize);
+            for y in area.y..area.bottom() {
+                let mut line = String::with_capacity(area.width as usize);
+                for x in area.x..area.right() {
+                    line.push_str(buf[(x, y)].symbol());
+                }
+                rows.push(line);
+            }
+            ui.last_screen = rows;
+            if let Some((start, end)) = ui.selection {
+                if start != end {
+                    let bounds = selection_pane_bounds(&ui.regions, start, area);
+                    let (start, end) = normalize_selection(start, end);
+                    let end = (
+                        end.0.clamp(bounds.x, bounds.right().saturating_sub(1)),
+                        end.1.clamp(bounds.y, bounds.bottom().saturating_sub(1)),
+                    );
+                    let start = (
+                        start.0.clamp(bounds.x, bounds.right().saturating_sub(1)),
+                        start.1.clamp(bounds.y, bounds.bottom().saturating_sub(1)),
+                    );
+                    for y in start.1..=end.1 {
+                        let x0 = if y == start.1 { start.0 } else { bounds.x };
+                        let x1 = if y == end.1 {
+                            end.0
+                        } else {
+                            bounds.right().saturating_sub(1)
+                        };
+                        for x in x0..=x1 {
+                            let cell = &mut buf[(x, y)];
+                            cell.set_style(
+                                cell.style().add_modifier(ratatui::style::Modifier::REVERSED),
+                            );
+                        }
+                    }
+                }
+            }
+        })?;
 
         if ui.should_quit {
             if let Some(tok) = active_cancel.take() {
@@ -297,6 +338,64 @@ fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {
         && row < r.bottom()
 }
 
+fn normalize_selection(a: (u16, u16), b: (u16, u16)) -> ((u16, u16), (u16, u16)) {
+    if (a.1, a.0) <= (b.1, b.0) {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+fn selection_pane_bounds(
+    regions: &crate::ui::app::UiRegions,
+    start: (u16, u16),
+    full: ratatui::layout::Rect,
+) -> ratatui::layout::Rect {
+    for pane in [regions.conversation, regions.activity, regions.plan] {
+        if pane.width > 0 && pane.height > 0 && rect_contains(pane, start.0, start.1) {
+            return pane;
+        }
+    }
+    full
+}
+
+fn extract_selection_text(
+    rows: &[String],
+    a: (u16, u16),
+    b: (u16, u16),
+    bounds: ratatui::layout::Rect,
+) -> String {
+    let (start, end) = normalize_selection(a, b);
+    let max_x = bounds.right().saturating_sub(1);
+    let max_y = bounds.bottom().saturating_sub(1);
+    let start = (start.0.clamp(bounds.x, max_x), start.1.clamp(bounds.y, max_y));
+    let end = (end.0.clamp(bounds.x, max_x), end.1.clamp(bounds.y, max_y));
+    let mut out = Vec::new();
+    for y in start.1..=end.1 {
+        let Some(row) = rows.get(y as usize) else {
+            continue;
+        };
+        let chars: Vec<char> = row.chars().collect();
+        let x0 = if y == start.1 {
+            start.0 as usize
+        } else {
+            bounds.x as usize
+        };
+        let x1 = if y == end.1 {
+            (end.0 as usize + 1).min(chars.len())
+        } else {
+            (bounds.right() as usize).min(chars.len())
+        };
+        if x0 < x1 {
+            let slice: String = chars[x0..x1].iter().collect();
+            out.push(slice.trim_end().to_string());
+        } else if y != start.1 || y != end.1 {
+            out.push(String::new());
+        }
+    }
+    out.join("\n").trim().to_string()
+}
+
 fn handle_mouse_event(ui: &mut UiState, app: &mut AppState, mouse: MouseEvent) -> Result<()> {
     let col = mouse.column;
     let row = mouse.row;
@@ -332,7 +431,37 @@ fn handle_mouse_event(ui: &mut UiState, app: &mut AppState, mouse: MouseEvent) -
                 ui.scroll_conversation_delta(3);
             }
         }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if let Some((start, _)) = ui.selection {
+                ui.selection = Some((start, (col, row)));
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => {
+            if let Some((start, end)) = ui.selection.take() {
+                if start != end {
+                    let bounds = selection_pane_bounds(
+                        &ui.regions,
+                        start,
+                        ratatui::layout::Rect::new(0, 0, u16::MAX, u16::MAX),
+                    );
+                    let text = extract_selection_text(&ui.last_screen, start, (col, row), bounds);
+                    if !text.is_empty() {
+                        if write_clipboard_text_opt(&text) {
+                            ui.status_notice = Some((
+                                format!("Copied {} chars", text.chars().count()),
+                                false,
+                            ));
+                        } else {
+                            ui.status_notice =
+                                Some(("Clipboard copy failed".to_string(), true));
+                        }
+                    }
+                    let _ = end;
+                }
+            }
+        }
         MouseEventKind::Down(MouseButton::Left) => {
+            ui.selection = Some(((col, row), (col, row)));
             if ui.is_welcome_screen() {
                 for (r, sid_opt) in ui.regions.welcome_sessions.clone() {
                     if rect_contains(r, col, row) {

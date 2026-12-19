@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Default, Clone)]
 pub struct ProviderRateSnapshot {
     pub cooldown_until: Option<Instant>,
+    pub next_allowed: Option<Instant>,
     pub remaining_tokens: Option<u64>,
     pub remaining_requests: Option<u64>,
 }
@@ -30,15 +31,64 @@ pub struct RateLimitTracker {
     states: Arc<Mutex<HashMap<String, ProviderRateSnapshot>>>,
     semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     default_concurrency: usize,
+    rpm_limit: Option<u32>,
 }
 
 impl RateLimitTracker {
     pub fn new(default_concurrency: usize) -> Self {
+        Self::with_limits(default_concurrency, None)
+    }
+
+    pub fn with_limits(default_concurrency: usize, rpm_limit: Option<u32>) -> Self {
         Self {
             states: Arc::new(Mutex::new(HashMap::new())),
             semaphores: Arc::new(Mutex::new(HashMap::new())),
             default_concurrency: default_concurrency.max(1),
+            rpm_limit: rpm_limit.filter(|&r| r > 0),
         }
+    }
+
+    /// Reserves the next paced request slot for `provider_id` honoring `rpm_limit`,
+    /// `remaining_requests` headers, and active 429 cooldowns.
+    pub async fn wait_for_slot(
+        &self,
+        provider_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let base_interval = self
+            .rpm_limit
+            .map(|rpm| Duration::from_secs_f64(60.0 / rpm as f64));
+
+        let wait_until = {
+            let mut map = self.states.lock().expect("ratelimit mutex");
+            let entry = map.entry(provider_id.to_string()).or_default();
+            let now = Instant::now();
+            let mut start_at = entry.cooldown_until.filter(|t| *t > now).unwrap_or(now);
+
+            if let Some(interval) = base_interval {
+                let effective = if entry.remaining_requests.is_some_and(|r| r <= 3) {
+                    interval.max(Duration::from_secs(3))
+                } else {
+                    interval
+                };
+                if let Some(next) = entry.next_allowed {
+                    if next > start_at {
+                        start_at = next;
+                    }
+                }
+                entry.next_allowed = Some(start_at + effective);
+            }
+
+            (start_at > now).then_some(start_at)
+        };
+
+        if let Some(target) = wait_until {
+            tokio::select! {
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(target)) => {}
+                _ = cancel.cancelled() => return Err(ResearchError::Cancelled),
+            }
+        }
+        Ok(())
     }
 
     pub fn semaphore_for(&self, provider_id: &str) -> Arc<Semaphore> {
@@ -355,5 +405,23 @@ mod tests {
             Some(Duration::from_millis(500))
         );
         assert_eq!(parse_retry_duration(""), None);
+    }
+
+    #[tokio::test]
+    async fn wait_for_slot_paces_requests_by_rpm_and_respects_cancel() {
+        // 600 RPM => 100ms spacing between slots
+        let tracker = RateLimitTracker::with_limits(2, Some(600));
+        let cancel = CancellationToken::new();
+
+        let t0 = Instant::now();
+        tracker.wait_for_slot("p1", &cancel).await.unwrap();
+        tracker.wait_for_slot("p1", &cancel).await.unwrap();
+        assert!(t0.elapsed() >= Duration::from_millis(85));
+
+        // Pre-cancelled token aborts immediately
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let err = tracker.wait_for_slot("p1", &cancelled).await.unwrap_err();
+        assert!(matches!(err, ResearchError::Cancelled));
     }
 }

@@ -37,6 +37,14 @@ impl ModelGateway {
     }
 
     pub fn with_concurrency(retry: RetryPolicy, max_provider_concurrency: usize) -> Self {
+        Self::with_limits(retry, max_provider_concurrency, None)
+    }
+
+    pub fn with_limits(
+        retry: RetryPolicy,
+        max_provider_concurrency: usize,
+        provider_rpm_limit: Option<u32>,
+    ) -> Self {
         let client = reqwest::Client::builder()
             .pool_max_idle_per_host(8)
             .connect_timeout(std::time::Duration::from_secs(20))
@@ -46,7 +54,10 @@ impl ModelGateway {
         Self {
             client,
             retry,
-            rate_limiter: RateLimitTracker::new(max_provider_concurrency),
+            rate_limiter: RateLimitTracker::with_limits(
+                max_provider_concurrency,
+                provider_rpm_limit,
+            ),
             overrides: HashMap::new(),
         }
     }
@@ -148,6 +159,7 @@ impl ModelGateway {
         ModelCapabilityRegistry::validate_request(&req.model, &caps, req)?;
 
         let ctx = self.build_context(cfg, vault, None)?;
+        self.rate_limiter.wait_for_slot(provider_id, &cancel).await?;
         let adapter = self.adapter_for(cfg);
         adapter.stream_complete(&ctx, req, tx, cancel).await
     }

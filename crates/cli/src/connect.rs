@@ -130,6 +130,18 @@ pub(crate) fn read_clipboard_text_opt() -> Option<String> {
     read_clipboard_text()
 }
 
+pub(crate) fn write_clipboard_text_opt(text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        clipboard_win::set_clipboard_string(text).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        false
+    }
+}
+
 pub async fn run_connect_wizard(
     registry: &mut ProviderRegistry,
     vault: &CredentialVault,

@@ -48,6 +48,14 @@ pub struct ProjectConfig {
     pub searxng_url: Option<String>,
     #[serde(default = "default_max_provider_concurrency")]
     pub max_provider_concurrency: usize,
+    #[serde(default = "default_provider_rpm_limit")]
+    pub provider_rpm_limit: Option<u32>,
+    #[serde(default = "default_max_subagents")]
+    pub max_subagents: usize,
+    #[serde(default = "default_subagent_max_turns")]
+    pub subagent_max_turns: usize,
+    #[serde(default = "default_subagent_max_tool_calls")]
+    pub subagent_max_tool_calls: usize,
     #[serde(default)]
     pub session_token_budget: Option<u64>,
     #[serde(default)]
@@ -95,6 +103,18 @@ fn default_search_providers() -> Vec<String> {
 fn default_max_provider_concurrency() -> usize {
     2
 }
+fn default_provider_rpm_limit() -> Option<u32> {
+    Some(30)
+}
+fn default_max_subagents() -> usize {
+    3
+}
+fn default_subagent_max_turns() -> usize {
+    5
+}
+fn default_subagent_max_tool_calls() -> usize {
+    10
+}
 fn default_max_context_messages() -> usize {
     12
 }
@@ -125,6 +145,10 @@ impl Default for ProjectConfig {
             search_providers: default_search_providers(),
             searxng_url: None,
             max_provider_concurrency: default_max_provider_concurrency(),
+            provider_rpm_limit: default_provider_rpm_limit(),
+            max_subagents: default_max_subagents(),
+            subagent_max_turns: default_subagent_max_turns(),
+            subagent_max_tool_calls: default_subagent_max_tool_calls(),
             session_token_budget: None,
             fallback_provider: None,
             fallback_model: None,
