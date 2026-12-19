@@ -6,6 +6,7 @@ REPO="${SAPTRI_REPO:-}"
 INSTALL_DIR="${SAPTRI_INSTALL_DIR:-$HOME/.local/bin}"
 FROM_LOCAL=0
 SKIP_BUILD=0
+SKIP_PYTHON=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -29,11 +30,15 @@ while [ $# -gt 0 ]; do
             SKIP_BUILD=1
             shift
             ;;
+        --skip-python)
+            SKIP_PYTHON=1
+            shift
+            ;;
         -h|--help)
             cat <<'EOF'
-Usage: install.sh [--from-local] [--skip-build] [--repo <owner/repo>] [--version <tag|latest>] [--install-dir <dir>]
+Usage: install.sh [--from-local] [--skip-build] [--skip-python] [--repo <owner/repo>] [--version <tag|latest>] [--install-dir <dir>]
 
-Installs the `saptri` binary and co-located `obscura` browser runtime (no Python required).
+Installs the `saptri` binary, co-located `obscura` browser runtime, and Python workers (report + scrapling).
 EOF
             exit 0
             ;;
@@ -110,6 +115,40 @@ if [ "$FROM_LOCAL" -eq 1 ] || { [ "$HAS_LOCAL_REPO" -eq 1 ] && [ -z "$REPO" ]; }
         fi
     else
         echo "Warning: .toolchain/obscura not found; JS SPA escalation will be unavailable unless Obscura is installed." >&2
+    fi
+
+    if [ "$SKIP_PYTHON" -eq 0 ] && { [ -d "$SCRIPT_DIR/workers/report" ] || [ -d "$SCRIPT_DIR/workers/scrapling" ]; }; then
+        mkdir -p "$INSTALL_DIR/workers"
+        for w in report scrapling; do
+            if [ -d "$SCRIPT_DIR/workers/$w" ]; then
+                mkdir -p "$INSTALL_DIR/workers/$w"
+                cp "$SCRIPT_DIR/workers/$w/worker.py" "$INSTALL_DIR/workers/$w/worker.py"
+                cp "$SCRIPT_DIR/workers/$w/requirements.txt" "$INSTALL_DIR/workers/$w/requirements.txt"
+            fi
+        done
+
+        if command -v python3 >/dev/null 2>&1; then
+            TARGET_VENV="$INSTALL_DIR/.venv"
+            VENV_PY="$TARGET_VENV/bin/python"
+            if [ ! -x "$VENV_PY" ]; then
+                echo "Creating Python virtual environment in $TARGET_VENV..."
+                python3 -m venv "$TARGET_VENV" || echo "Warning: failed creating .venv; core Saptri still works." >&2
+            fi
+            if [ -x "$VENV_PY" ]; then
+                for req in "$INSTALL_DIR/workers/report/requirements.txt" "$INSTALL_DIR/workers/scrapling/requirements.txt"; do
+                    if [ -f "$req" ]; then
+                        echo "Installing Python worker dependencies from $req..."
+                        "$VENV_PY" -m pip install -r "$req" || echo "Warning: pip install failed for $req" >&2
+                    fi
+                done
+                if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v microsoft-edge >/dev/null 2>&1; then
+                    echo "Installing Playwright Chromium..."
+                    "$VENV_PY" -m playwright install chromium || echo "Warning: playwright install chromium failed." >&2
+                fi
+            fi
+        else
+            echo "Warning: python3 not found; core Saptri works normally. Install python3 and re-run install.sh to enable PDF/DOCX/charts and Scrapling." >&2
+        fi
     fi
 else
     TARGET_REPO="${REPO:-KevalParmar75/saptri}"

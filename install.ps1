@@ -16,7 +16,8 @@ param(
     [string]$Repo = $env:SAPTRI_REPO,
     [string]$InstallDir = $(if ($env:SAPTRI_INSTALL_DIR) { $env:SAPTRI_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Saptri\bin" }),
     [switch]$FromLocal,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$SkipPython
 )
 
 $ErrorActionPreference = "Stop"
@@ -100,6 +101,69 @@ if ($FromLocal -or ($HasLocalRepo -and [string]::IsNullOrWhiteSpace($Repo))) {
         Write-Output "Installed Obscura runtime into $TargetObscuraDir"
     } else {
         Write-Warning "Local .toolchain\obscura directory not found; JS SPA/anti-bot escalation will be disabled until Obscura is installed."
+    }
+
+    if (-not $SkipPython) {
+        $ReportWorkerDir = Join-Path $RepoRoot "workers\report"
+        $ScraplingWorkerDir = Join-Path $RepoRoot "workers\scrapling"
+        if ((Test-Path $ReportWorkerDir) -or (Test-Path $ScraplingWorkerDir)) {
+            $TargetWorkersDir = Join-Path $InstallDir "workers"
+            New-Item -ItemType Directory -Force -Path $TargetWorkersDir | Out-Null
+            if (Test-Path $ReportWorkerDir) {
+                $DstReport = Join-Path $TargetWorkersDir "report"
+                New-Item -ItemType Directory -Force -Path $DstReport | Out-Null
+                Copy-Item -Path (Join-Path $ReportWorkerDir "worker.py") -Destination (Join-Path $DstReport "worker.py") -Force
+                Copy-Item -Path (Join-Path $ReportWorkerDir "requirements.txt") -Destination (Join-Path $DstReport "requirements.txt") -Force
+            }
+            if (Test-Path $ScraplingWorkerDir) {
+                $DstScrapling = Join-Path $TargetWorkersDir "scrapling"
+                New-Item -ItemType Directory -Force -Path $DstScrapling | Out-Null
+                Copy-Item -Path (Join-Path $ScraplingWorkerDir "worker.py") -Destination (Join-Path $DstScrapling "worker.py") -Force
+                Copy-Item -Path (Join-Path $ScraplingWorkerDir "requirements.txt") -Destination (Join-Path $DstScrapling "requirements.txt") -Force
+            }
+
+            $PythonCmd = $null
+            if (Get-Command py -ErrorAction SilentlyContinue) {
+                $PythonCmd = @("py", "-3")
+            } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+                $PythonCmd = @("python")
+            }
+
+            if ($PythonCmd) {
+                $TargetVenv = Join-Path $InstallDir ".venv"
+                $VenvPy = Join-Path $TargetVenv "Scripts\python.exe"
+                if (-not (Test-Path $VenvPy)) {
+                    Write-Output "Creating Python virtual environment in $TargetVenv..."
+                    $Exe = $PythonCmd[0]
+                    $BaseArgs = if ($PythonCmd.Count -gt 1) { $PythonCmd[1..($PythonCmd.Count - 1)] } else { @() }
+                    & $Exe @BaseArgs -m venv $TargetVenv
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warning "Failed creating .venv; core Saptri still works, but PDF/DOCX/Scrapling workers require Python venv."
+                    }
+                }
+                if (Test-Path $VenvPy) {
+                    $ReqFiles = @(
+                        (Join-Path $TargetWorkersDir "report\requirements.txt"),
+                        (Join-Path $TargetWorkersDir "scrapling\requirements.txt")
+                    ) | Where-Object { Test-Path $_ }
+                    foreach ($Req in $ReqFiles) {
+                        Write-Output "Installing Python worker dependencies from $Req..."
+                        & $VenvPy -m pip install -r $Req
+                        if ($LASTEXITCODE -ne 0) {
+                            Write-Warning "pip install failed for $Req (exit code $LASTEXITCODE)."
+                        }
+                    }
+                    $HasSystemEdge = (Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") -or (Test-Path "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
+                    $HasSystemChrome = (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe")
+                    if (-not $HasSystemEdge -and -not $HasSystemChrome) {
+                        Write-Output "No system Edge/Chrome detected; installing Playwright Chromium..."
+                        & $VenvPy -m playwright install chromium
+                    }
+                }
+            } else {
+                Write-Warning "Python 3 not found on PATH. Core Saptri (chat, search, subagents, Markdown reports) will work normally; install Python 3 and re-run install.ps1 to enable PDF/DOCX/chart reports and Scrapling."
+            }
+        }
     }
 } else {
     $TargetRepo = if ([string]::IsNullOrWhiteSpace($Repo)) { "KevalParmar75/saptri" } else { $Repo }

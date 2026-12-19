@@ -49,6 +49,8 @@ flowchart LR
    powershell -ExecutionPolicy Bypass -File .\install.ps1 -FromLocal
    ```
    *(On macOS/Linux: `sh ./install.sh --from-local`; see [Installation](docs/getting-started/installation.md).)*
+
+   This single command installs `saptri`, the bundled `obscura` browser runtime, **and** both Python workers (`workers/report/requirements.txt` for PDF/DOCX/charts and `workers/scrapling/requirements.txt` for stealth crawling) into a co-located `.venv` so everything works from day 1 from any directory. *(Pass `-SkipPython` / `--skip-python` for core-only install; Markdown reports, chat, search, and subagents work without Python. Updating an existing repo checkout manually? Run `pip install -r workers/report/requirements.txt -r workers/scrapling/requirements.txt` into your `.venv`.)*
 2. **Verify install & Obscura runtime:**
    ```sh
    saptri doctor
